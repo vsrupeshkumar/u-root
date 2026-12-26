@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -50,7 +49,7 @@ func TestStdinGrep(t *testing.T) {
 		{
 			input:  "hix\n",
 			output: "",
-			err:    nil,
+			err:    errQuiet,
 			p:      params{caseInsensitive: true},
 			args:   []string{"hox"},
 		},
@@ -79,6 +78,26 @@ func TestStdinGrep(t *testing.T) {
 			output: "1\n",
 			err:    nil,
 			p:      params{count: true},
+			args:   []string{"hix"},
+		},
+		{
+			input:  "hix\n",
+			output: "0\n",
+			err:    errQuiet,
+			p:      params{count: true},
+			args:   []string{"hox"},
+		},
+		{
+			input:  "hix\n",
+			output: "",
+			err:    errQuiet,
+			args:   []string{"hox"},
+		},
+		{
+			input:  "hix\n",
+			output: "",
+			err:    errQuiet,
+			p:      params{invert: true},
 			args:   []string{"hix"},
 		},
 		{
@@ -222,7 +241,7 @@ func TestFilesGrep(t *testing.T) {
 		},
 		{
 			output: fmt.Sprintf("grep: %v: Is a directory\n", tmpDir),
-			err:    filepath.SkipDir,
+			err:    errFailed,
 			p:      params{recursive: false},
 			args:   []string{"hix", tmpDir},
 		},
@@ -246,9 +265,41 @@ func TestFilesGrep(t *testing.T) {
 		{
 			output:  fmt.Sprintf("grep: %s", tmpDir+"1"),
 			partial: true,
-			err:     errQuiet,
+			err:     errFailed,
 			p:       params{quiet: true},
 			args:    []string{"nix", tmpDir + "1"},
+		},
+		{
+			output: "",
+			err:    errQuiet,
+			args:   []string{"zz", f1.Name(), f2.Name()},
+		},
+		{
+			output: "0\n",
+			err:    errQuiet,
+			p:      params{count: true},
+			args:   []string{"zz", f1.Name()},
+		},
+		{
+			output:  fmt.Sprintf("grep: %s", tmpDir+"1"),
+			partial: true,
+			err:     errFailed,
+			args:    []string{"nix", tmpDir + "1"},
+		},
+		{
+			// A match in one file does not hide an error in another.
+			output:  fmt.Sprintf("%s:nix\n", f1.Name()),
+			partial: true,
+			err:     errFailed,
+			args:    []string{"nix", f1.Name(), tmpDir + "1"},
+		},
+		{
+			// With -q, a match wins over an earlier error, as in GNU grep.
+			output:  fmt.Sprintf("grep: %s", tmpDir+"1"),
+			partial: true,
+			err:     nil,
+			p:       params{quiet: true},
+			args:    []string{"nix", tmpDir + "1", f1.Name()},
 		},
 	}
 
@@ -264,12 +315,8 @@ func TestFilesGrep(t *testing.T) {
 				args:   test.args,
 			}
 			err := cmd.run()
-			if test.err == nil && err != nil {
-				t.Errorf("got %v, want nil", err)
-			} else if err != nil {
-				if !strings.Contains(err.Error(), test.err.Error()) {
-					t.Errorf("got %v, want %v", err, test.err)
-				}
+			if err != test.err {
+				t.Errorf("got err %v, want %v", err, test.err)
 			}
 
 			res := stdout.String()

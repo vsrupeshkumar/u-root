@@ -39,7 +39,13 @@ import (
 	"github.com/u-root/u-root/pkg/uroot/unixflag"
 )
 
-var errQuiet = fmt.Errorf("not found")
+var (
+	// errQuiet means no line was selected. grep exits with status 1.
+	errQuiet = fmt.Errorf("not found")
+	// errFailed means a file could not be read. The error has already
+	// been printed, and grep exits with status 2.
+	errFailed = fmt.Errorf("some files could not be read")
+)
 
 type params struct {
 	expr string
@@ -107,8 +113,11 @@ func run(stdin io.ReadCloser, stdout io.Writer, stderr io.Writer, args []string)
 
 func main() {
 	if err := run(os.Stdin, os.Stdout, os.Stderr, os.Args); err != nil {
-		if err == errQuiet {
+		switch err {
+		case errQuiet:
 			os.Exit(1)
+		case errFailed:
+			os.Exit(2)
 		}
 		log.Fatal(err)
 	}
@@ -123,6 +132,7 @@ type cmd struct {
 	params
 	matchCount int
 	showName   bool
+	failed     bool
 }
 
 // grep reads data from the os.File embedded in grepCommand.
@@ -226,15 +236,18 @@ func (c *cmd) run() error {
 			err := filepath.Walk(v, func(name string, fi os.FileInfo, err error) error {
 				if err != nil {
 					fmt.Fprintf(c.stderr, "grep: %v: %v\n", name, err)
+					c.failed = true
 					return nil
 				}
 				if fi.IsDir() && !c.recursive {
 					fmt.Fprintf(c.stderr, "grep: %v: Is a directory\n", name)
+					c.failed = true
 					return filepath.SkipDir
 				}
 				fp, err := os.Open(name)
 				if err != nil {
 					fmt.Fprintf(c.stderr, "can't open %s: %v\n", name, err)
+					c.failed = true
 					return nil
 				}
 				defer fp.Close()
@@ -252,12 +265,18 @@ func (c *cmd) run() error {
 			}
 		}
 	}
-	if c.quiet {
-		return errQuiet
-	}
 	if c.count {
 		c.stdout.Write(strconv.AppendUint(nil, uint64(c.matchCount), 10))
 		c.stdout.WriteByte('\n')
+	}
+	// As in POSIX grep: 0 when a line is selected, 1 when none is,
+	// and 2 when a file could not be read. -q returns early on the
+	// first match, so it gets 0 even if an earlier file failed.
+	if c.failed {
+		return errFailed
+	}
+	if c.matchCount == 0 {
+		return errQuiet
 	}
 	return nil
 }
